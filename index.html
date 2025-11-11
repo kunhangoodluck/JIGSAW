@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>圖像拼圖六關卡挑戰</title>
+    <!-- 載入 Tailwind CSS 框架 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 設置 Inter 字體 */
+        :root {
+            font-family: 'Inter', sans-serif;
+        }
+        
+        /* 遊戲主容器 */
+        #game-container {
+            position: relative; 
+            width: 100%;
+            display: flex;
+            flex-direction: column; /* Mobile default: column */
+            align-items: center; 
+            /* 移除 padding-bottom: 250px; 因為亂塊不再固定在底部 */
+            transition: opacity 0.3s ease; 
+        }
+
+        /* 拼圖塊的通用樣式 */
+        .puzzle-piece {
+            position: absolute; /* 相對於 #game-container */
+            box-sizing: border-box; 
+            border: 1px solid rgba(255, 255, 255, 0.4); 
+            cursor: grab; 
+            touch-action: none; 
+            transition: transform 0.1s ease-out, box-shadow 0.15s ease-in-out;
+        }
+
+        /* 突出顯示正在拖曳的拼圖塊 */
+        .dragging {
+            box-shadow: 0 0 20px 8px rgba(255, 255, 0, 0.9);
+            cursor: grabbing;
+            z-index: 1000; /* 確保它在最上層 */
+            transition: none;
+        }
+        
+        /* 貼合後的鎖定樣式 */
+        .locked {
+            border: 2px solid rgb(74, 222, 128); /* 綠色邊框 */
+            box-shadow: 0 0 10px 2px rgba(74, 222, 128, 0.5);
+            cursor: default;
+        }
+
+        /* 導引板 (目標區域) 樣式 */
+        #guide-board {
+            position: relative;
+            /* 初始設置一個最大寬度，高度將由 JS 根據圖片比例設定 */
+            width: min(95vw, 600px); /* 放大到 600px */
+            height: auto;
+            margin: 0 auto;
+            border: 4px solid #1f2937;
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.5);
+            border-radius: 12px;
+            overflow: hidden;
+            
+            /* 透明底圖導引 */
+            background-color: #374151; 
+            background-repeat: no-repeat;
+            background-size: 100% 100%;
+            opacity: 1; 
+        }
+
+        /* 新增：拼圖佈局容器，用於控制左右分區和導引板的並列顯示 */
+        #puzzle-layout-wrapper {
+            display: flex;
+            flex-direction: column; /* Mobile: Guide Board on top, Side areas below */
+            align-items: center;
+            width: 100%;
+            margin-top: 2rem;
+        }
+
+        /* Tablet/Desktop 佈局: 左右分區 + Guide Board 並列 */
+        @media (min-width: 768px) {
+            #puzzle-layout-wrapper {
+                flex-direction: row; /* Desktop: Left | Guide Board | Right */
+                justify-content: center;
+                align-items: flex-start; /* 讓導引板和側區從頂部對齊 */
+                margin-top: 4rem;
+            }
+        }
+        
+        /* 左右亂塊區的視覺提示 */
+        .shuffled-area-visual {
+            width: 150px; /* 固定的側邊寬度 */
+            min-height: 250px; 
+            margin: 1rem 0; /* Mobile: Vertical margin */
+            padding: 0.5rem;
+            background-color: #1f2937;
+            border: 4px solid #374151;
+            border-radius: 8px;
+            text-align: center;
+            color: #9ca3af;
+            font-size: 0.8rem;
+            position: relative; /* 確保子元素不會影響佈局 */
+        }
+        
+        /* Tablet/Desktop 側區樣式 */
+        @media (min-width: 768px) {
+            .shuffled-area-visual {
+                margin: 0 1.5rem; /* Desktop: Horizontal margin */
+                /* 高度會由 JS 調整以配合 guide-board */
+            }
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-100 min-h-screen p-4 flex flex-col items-center">
+
+    <div class="container max-w-6xl mx-auto space-y-6">
+        <h1 class="text-3xl md:text-4xl font-extrabold text-center text-yellow-400 mb-6">
+            ✨ 拼圖六關卡挑戰 (從兩側拖曳) ✨
+        </h1>
+
+        <!-- 遊戲狀態和計時器面板 -->
+        <div id="status-panel" class="bg-gray-800 p-6 rounded-xl shadow-lg w-full max-w-lg mx-auto space-y-4">
+            <h2 class="text-xl font-semibold text-yellow-400">遊戲進度與計時</h2>
+            
+            <div class="flex justify-between items-center text-lg font-mono p-3 bg-gray-700 rounded-lg border border-gray-600">
+                <div>
+                    <span class="text-gray-400">關卡:</span>
+                    <span id="puzzle-status" class="text-white text-2xl font-bold ml-2">1 / 6</span>
+                </div>
+                <div>
+                    <span class="text-gray-400">用時:</span>
+                    <span id="current-time" class="text-yellow-300 text-3xl font-extrabold ml-2">00:00</span>
+                </div>
+            </div>
+            
+            <!-- 開始/下一關 按鈕 -->
+            <button id="start-button"
+                    class="w-full bg-yellow-600 hover:bg-yellow-500 text-gray-900 font-bold py-3 rounded-xl transition duration-200 shadow-md transform hover:scale-[1.01] active:scale-[0.98]">
+                點擊開始挑戰
+            </button>
+        </div>
+
+        <!-- 遊戲主容器：包含導引板、亂塊視覺區和所有拼圖塊 -->
+        <div id="game-container" class="relative w-full flex flex-col items-center">
+            
+            <!-- 新增：佈局包裝器，用於左右分區 -->
+            <div id="puzzle-layout-wrapper">
+                
+                <!-- 亂塊放置區 - 左側 -->
+                <div id="left-shuffled-area" class="shuffled-area-visual hidden md:flex items-center justify-center">
+                    左側亂塊區
+                </div>
+                
+                <!-- 拼圖目標板 (Guide Board) - 保持在中央 -->
+                <div id="guide-board">
+                    <!-- 勝利訊息覆蓋層必須在這裡面才能完美貼合 -->
+                    <div id="win-message"
+                         class="absolute inset-0 bg-green-900 bg-opacity-90 rounded-xl flex items-center justify-center p-4 text-center hidden transition-opacity duration-500 z-10">
+                        <div id="win-content" class="text-white">
+                            <!-- 內容將由 JavaScript 動態生成 -->
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 亂塊放置區 - 右側 -->
+                <div id="right-shuffled-area" class="shuffled-area-visual hidden md:flex items-center justify-center">
+                    右側亂塊區
+                </div>
+            </div>
+            
+            <!-- 手機模式下的亂塊放置區 (單一區塊) -->
+            <div id="mobile-shuffled-area" 
+                 class="mt-8 w-full max-w-lg p-4 bg-gray-700 rounded-xl border-4 border-dashed border-gray-600 text-center text-gray-400 flex items-center justify-center md:hidden">
+                🧩 拼圖塊亂塊區 (請將積木拖曳到上方的透明導引板上) 👆
+            </div>
+
+            <!-- 拼圖塊 (puzzle-piece) 將被 JS 直接添加到此處 (作為 #game-container 的絕對定位子元素) -->
+        </div>
+    </div>
+
+    <script>
+        // --- 遊戲配置 ---
+        const imageUrls = [
+            "https://i.postimg.cc/KcpRfZg7/2.png", 
+            "https://i.postimg.cc/SQ1JdyzW/3.png",
+            "https://i.postimg.cc/T2Np0RWg/4.png",
+            "https://i.postimg.cc/HWvVzp75/5.png",
+            "https://i.postimg.cc/26ZrxDpK/tou-ying-pian1.jpg",
+            "https://i.postimg.cc/PxwTMjGV/tou-ying-pian2.jpg"
+        ];
+        
+        const gridCols = 4; 
+        const gridRows = 3; 
+        const totalPuzzles = imageUrls.length; 
+        const SNAP_THRESHOLD = 20; 
+        const MAX_BOARD_WIDTH = 600; // *** 地圖放大到 600px ***
+        const SIDE_AREA_WIDTH = 150; // 側邊亂塊區的固定寬度
+
+        // --- 遊戲狀態變數 ---
+        let image = new Image();
+        let pieces = []; 
+        let isSolved = false; 
+        let currentPuzzleIndex = 0; 
+        let puzzleStartTime = 0; 
+        let totalTimeElapsed = 0; 
+        let timerInterval; 
+        let boardDisplayWidth = 0; 
+        let boardDisplayHeight = 0; 
+        
+        // --- 拖曳狀態變數 ---
+        let draggedPiece = null;
+        let xOffset = 0; 
+        let yOffset = 0;
+        let isDragging = false;
+        
+        // 獲取 DOM 元素
+        const $gameContainer = document.getElementById('game-container');
+        const $guideBoard = document.getElementById('guide-board'); 
+        const $startButton = document.getElementById('start-button');
+        const $winMessage = document.getElementById('win-message');
+        const $puzzleStatus = document.getElementById('puzzle-status');
+        const $currentTime = document.getElementById('current-time');
+        const $leftArea = document.getElementById('left-shuffled-area');
+        const $rightArea = document.getElementById('right-shuffled-area');
+        const $mobileArea = document.getElementById('mobile-shuffled-area');
+
+
+        // --- 計時器與時間格式化 (與原版相同) ---
+        function formatTime(ms) {
+            const totalSeconds = Math.floor(ms / 1000);
+            const minutes = Math.floor(totalSeconds / 60);
+            const seconds = totalSeconds % 60;
+            return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+        }
+
+        function updateTimerDisplay() {
+            const elapsed = Date.now() - puzzleStartTime;
+            $currentTime.textContent = formatTime(elapsed);
+        }
+
+        function startTimer() {
+            clearInterval(timerInterval);
+            puzzleStartTime = Date.now();
+            updateTimerDisplay(); 
+            timerInterval = setInterval(updateTimerDisplay, 1000);
+        }
+
+        function stopTimer() {
+            clearInterval(timerInterval);
+            const elapsed = Date.now() - puzzleStartTime;
+            totalTimeElapsed += elapsed; 
+            return elapsed;
+        }
+
+        // --- 遊戲初始化與拼圖邏輯 ---
+
+        /**
+         * 載入圖片並初始化當前關卡的拼圖。
+         * @param {string} url - 圖片的 URL。
+         */
+        function initializePuzzle(url) {
+            isSolved = false;
+            $winMessage.classList.add('hidden');
+            $puzzleStatus.textContent = `${currentPuzzleIndex + 1} / ${totalPuzzles}`;
+            
+            image.crossOrigin = "anonymous";
+            
+            pieces.forEach(p => p.remove());
+            pieces = [];
+
+            image.onload = () => {
+                // 1. 計算遊戲板的實際顯示尺寸，保持圖片比例
+                const aspectRatio = image.height / image.width;
+                // 檢查是否有足夠的空間容納 Guide Board + 兩個側區
+                const availableWidth = window.innerWidth - (SIDE_AREA_WIDTH * 2) - (1.5 * 2 * 16) - 32; // 總寬度 - 兩側區 - 左右 margin - padding
+                
+                boardDisplayWidth = Math.min(image.width, MAX_BOARD_WIDTH, availableWidth); 
+                
+                // 如果在手機模式，寬度計算略有不同，但 MAX_BOARD_WIDTH 仍會限制它
+                if (window.innerWidth < 768) {
+                    boardDisplayWidth = Math.min(image.width, MAX_BOARD_WIDTH, window.innerWidth - 32); 
+                }
+                
+                boardDisplayHeight = boardDisplayWidth * aspectRatio;
+                
+                // 2. 設置 Guide Board 和側區的高度
+                $guideBoard.style.width = `${boardDisplayWidth}px`;
+                $guideBoard.style.height = `${boardDisplayHeight}px`;
+                $guideBoard.style.backgroundImage = `linear-gradient(rgba(0,0,0,0.6), rgba(0,0,0,0.6)), url(${url})`;
+                $guideBoard.style.backgroundRepeat = 'no-repeat';
+                $guideBoard.style.backgroundSize = '100% 100%';
+                $guideBoard.style.opacity = 1;
+
+                // 設置左右亂塊區的高度以配合 Guide Board
+                if (window.innerWidth >= 768) {
+                    $leftArea.style.height = `${boardDisplayHeight}px`;
+                    $rightArea.style.height = `${boardDisplayHeight}px`;
+                } else {
+                    $mobileArea.style.width = `${boardDisplayWidth}px`;
+                    // 手機模式下保持固定的 250px 高度
+                    $mobileArea.style.height = '250px'; 
+                }
+                
+                // 3. 創建、洗牌和渲染
+                createPieces(image);
+                shufflePieces(); 
+                startTimer(); 
+                $startButton.textContent = '重新洗牌 / 重新開始本關';
+                $startButton.disabled = false;
+                $gameContainer.style.opacity = 1; 
+            };
+
+            image.onerror = () => {
+                showTemporaryMessage('❌ 圖片載入失敗，請檢查 URL 或圖床限制。', 'bg-red-600');
+                $startButton.textContent = '載入失敗，請檢查連結';
+                $startButton.disabled = true;
+            };
+
+            image.src = url;
+            $startButton.textContent = '載入中...';
+            $startButton.disabled = true;
+        }
+
+        /**
+         * 創建拼圖塊 (Canvas 元素)
+         */
+        function createPieces(img) {
+            pieces = [];
+            const totalPieces = gridCols * gridRows;
+            
+            const pieceOriginalWidth = img.width / gridCols;
+            const pieceOriginalHeight = img.height / gridRows;
+
+            const pieceDisplayWidth = boardDisplayWidth / gridCols;
+            const pieceDisplayHeight = boardDisplayHeight / gridRows;
+
+            for (let i = 0; i < totalPieces; i++) {
+                const col = i % gridCols;
+                const row = Math.floor(i / gridCols);
+
+                const canvas = document.createElement('canvas');
+                
+                canvas.width = pieceOriginalWidth;
+                canvas.height = pieceOriginalHeight; 
+
+                const ctx = canvas.getContext('2d');
+                
+                ctx.drawImage(
+                    img, 
+                    col * pieceOriginalWidth, row * pieceOriginalHeight, pieceOriginalWidth, pieceOriginalHeight,
+                    0, 0, pieceOriginalWidth, pieceOriginalHeight
+                );
+
+                canvas.classList.add('puzzle-piece');
+                canvas.dataset.correctX = col * pieceDisplayWidth; 
+                canvas.dataset.correctY = row * pieceDisplayHeight; 
+                canvas.dataset.isLocked = 'false'; 
+                
+                canvas.style.width = `${pieceDisplayWidth}px`;
+                canvas.style.height = `${pieceDisplayHeight}px`;
+
+                canvas.addEventListener('pointerdown', handleDragStart);
+                canvas.ondragstart = () => false; 
+                
+                pieces.push(canvas);
+            }
+        }
+
+        /**
+         * 洗牌，將拼圖塊打亂，並設定在左右或下方的亂塊區域。
+         */
+        function shufflePieces() {
+            // 清除現有的拼圖塊
+            pieces.forEach(p => p.remove());
+
+            // 重新計算 Guide Board 相對於 $gameContainer 的偏移量
+            const guideBoardRect = $guideBoard.getBoundingClientRect();
+            const containerRect = $gameContainer.getBoundingClientRect();
+            const guideBoardOffsetX = guideBoardRect.left - containerRect.left;
+            
+            // 決定是左右分區還是單一手機分區
+            const isDesktopLayout = window.innerWidth >= 768;
+
+            if (isDesktopLayout) {
+                // *** 桌面/平板佈局：左右分區 ***
+                const totalPieces = pieces.length;
+                const leftPiecesCount = Math.ceil(totalPieces / 2); // 左邊 6 塊，右邊 6 塊
+                
+                // 計算左右亂塊區相對於 $gameContainer 的全局座標
+                const leftAreaRect = $leftArea.getBoundingClientRect();
+                const rightAreaRect = $rightArea.getBoundingClientRect();
+                
+                const leftAreaOffsetX = leftAreaRect.left - containerRect.left;
+                const leftAreaOffsetY = leftAreaRect.top - containerRect.top;
+                
+                const rightAreaOffsetX = rightAreaRect.left - containerRect.left;
+                const rightAreaOffsetY = rightAreaRect.top - containerRect.top;
+
+                pieces.forEach((piece, index) => {
+                    // 清理狀態
+                    piece.classList.remove('dragging', 'locked'); 
+                    piece.dataset.isLocked = 'false';
+
+                    let randomX, randomY;
+                    
+                    if (index < leftPiecesCount) {
+                        // 放置在左側區域 (Left Area)
+                        randomX = leftAreaOffsetX + (Math.random() * (SIDE_AREA_WIDTH - piece.offsetWidth));
+                        randomY = leftAreaOffsetY + (Math.random() * (boardDisplayHeight - piece.offsetHeight));
+                    } else {
+                        // 放置在右側區域 (Right Area)
+                        randomX = rightAreaOffsetX + (Math.random() * (SIDE_AREA_WIDTH - piece.offsetWidth));
+                        randomY = rightAreaOffsetY + (Math.random() * (boardDisplayHeight - piece.offsetHeight));
+                    }
+                    
+                    piece.style.left = `${randomX}px`;
+                    piece.style.top = `${randomY}px`;
+                    $gameContainer.appendChild(piece);
+                });
+
+            } else {
+                // *** 手機佈局：底部單一分區 ***
+                const mobileAreaRect = $mobileArea.getBoundingClientRect();
+                const mobileAreaOffsetX = mobileAreaRect.left - containerRect.left;
+                const mobileAreaOffsetY = mobileAreaRect.top - containerRect.top;
+
+                pieces.forEach((piece) => {
+                    // 清理狀態
+                    piece.classList.remove('dragging', 'locked'); 
+                    piece.dataset.isLocked = 'false';
+
+                    // 隨機 X 位置 (集中在 Guide Board 的正下方寬度內)
+                    const randomX = mobileAreaOffsetX + (Math.random() * (mobileAreaRect.width - piece.offsetWidth));
+                    // 隨機 Y 位置 (在亂塊區的高度範圍內)
+                    const randomY = mobileAreaOffsetY + (Math.random() * (mobileAreaRect.height - piece.offsetHeight));
+                    
+                    piece.style.left = `${randomX}px`;
+                    piece.style.top = `${randomY}px`;
+                    
+                    $gameContainer.appendChild(piece);
+                });
+            }
+            draggedPiece = null; 
+        }
+
+        // --- 拖曳和貼合邏輯 (與原版相同) ---
+
+        /**
+         * 處理拖曳開始。
+         */
+        function handleDragStart(e) {
+            if (isSolved || e.currentTarget.dataset.isLocked === 'true') return;
+            if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+            draggedPiece = e.currentTarget;
+            
+            draggedPiece.style.zIndex = 1000;
+
+            const currentLeft = parseFloat(draggedPiece.style.left) || 0;
+            const currentTop = parseFloat(draggedPiece.style.top) || 0;
+            
+            const containerRect = $gameContainer.getBoundingClientRect();
+            xOffset = e.clientX - containerRect.left - currentLeft;
+            yOffset = e.clientY - containerRect.top - currentTop;
+
+            isDragging = true;
+            draggedPiece.setPointerCapture(e.pointerId); 
+            
+            draggedPiece.classList.add('dragging');
+        }
+
+        /**
+         * 處理拖曳移動。
+         */
+        function handleDragMove(e) {
+            if (!isDragging || !draggedPiece) return;
+            
+            const containerRect = $gameContainer.getBoundingClientRect(); 
+            
+            let newX = e.clientX - containerRect.left - xOffset;
+            let newY = e.clientY - containerRect.top - yOffset;
+            
+            // 邊界檢查 (簡易檢查，防止拖出整個螢幕)
+            const pieceW = draggedPiece.offsetWidth;
+            const pieceH = draggedPiece.offsetHeight;
+            const containerWidth = containerRect.width;
+
+            // 簡易邊界檢查：限制在整個 $gameContainer 範圍內
+            newX = Math.max(0, Math.min(newX, containerWidth - pieceW));
+            // 由於 pieces 容器可能很大，不設嚴格的 maxY 限制
+            newY = Math.max(0, newY); 
+            
+            draggedPiece.style.left = `${newX}px`;
+            draggedPiece.style.top = `${newY}px`;
+        }
+        
+        /**
+         * 處理拖曳結束 (放置與貼合)。
+         */
+        function handleDragEnd(e) {
+            if (!isDragging || !draggedPiece) return;
+            
+            isDragging = false;
+            
+            // 計算 Guide Board 相對於 $gameContainer 的全局偏移量
+            const guideBoardRect = $guideBoard.getBoundingClientRect();
+            const containerRect = $gameContainer.getBoundingClientRect();
+            
+            const guideBoardOffsetX = guideBoardRect.left - containerRect.left;
+            const guideBoardOffsetY = guideBoardRect.top - containerRect.top;
+
+            const currentX = parseFloat(draggedPiece.style.left);
+            const currentY = parseFloat(draggedPiece.style.top);
+            
+            // 計算正確位置相對於 $gameContainer 的全局座標
+            const correctX_Global = parseFloat(draggedPiece.dataset.correctX) + guideBoardOffsetX; 
+            const correctY_Global = parseFloat(draggedPiece.dataset.correctY) + guideBoardOffsetY;
+
+            // 1. 檢查是否需要貼合 (Snap-to-Fit)
+            const deltaX = Math.abs(currentX - correctX_Global);
+            const deltaY = Math.abs(currentY - correctY_Global);
+
+            if (deltaX < SNAP_THRESHOLD && deltaY < SNAP_THRESHOLD) {
+                // 貼合成功！將 piece 定位到 $gameContainer 內的正確全局位置
+                draggedPiece.style.left = `${correctX_Global}px`;
+                draggedPiece.style.top = `${correctY_Global}px`;
+                draggedPiece.classList.add('locked');
+                draggedPiece.dataset.isLocked = 'true';
+                
+                checkWin();
+            } else {
+                 // 未貼合，恢復 z-index，保持在當前放置位置
+                draggedPiece.dataset.isLocked = 'false';
+            }
+            
+            // 清理樣式和狀態
+            draggedPiece.classList.remove('dragging');
+            draggedPiece.style.zIndex = ''; // 恢復 z-index
+            draggedPiece = null;
+        }
+
+        // --- 遊戲檢查與流程控制 (與原版相同) ---
+        function checkWin() {
+            const allLocked = pieces.every(piece => piece.dataset.isLocked === 'true');
+
+            if (allLocked) {
+                isSolved = true;
+                const timeTaken = stopTimer(); 
+
+                if (currentPuzzleIndex < totalPuzzles - 1) {
+                    showTemporaryMessage(`✅ 關卡 ${currentPuzzleIndex + 1} 完成！用時 ${formatTime(timeTaken)}`, 'bg-blue-600');
+                    
+                    currentPuzzleIndex++;
+                    $startButton.textContent = `點擊開始第 ${currentPuzzleIndex + 1} 關`;
+                    $startButton.disabled = false;
+                    $gameContainer.style.opacity = 0; 
+                    
+                    $puzzleStatus.textContent = `${currentPuzzleIndex + 1} / ${totalPuzzles}`;
+                    $currentTime.textContent = '00:00'; 
+                    
+                } else {
+                    showFinalScore();
+                }
+            }
+        }
+
+        function showFinalScore() {
+            stopTimer(); 
+            
+            $gameContainer.style.opacity = 0;
+            $startButton.style.display = 'none';
+
+            $winMessage.classList.remove('hidden'); 
+
+            const winContent = document.getElementById('win-content');
+            winContent.innerHTML = `
+                <svg class="w-20 h-20 mx-auto text-yellow-400 animate-bounce" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path></svg>
+                <p class="text-6xl font-extrabold mt-4 text-yellow-300">恭喜！</p>
+                <p class="text-2xl mt-2 text-green-300 font-bold">總時間</p>
+                <p class="text-5xl mt-1 text-green-300 font-extrabold">${formatTime(totalTimeElapsed)}</p>
+                
+                <button id="play-again-button" class="mt-8 px-10 py-4 bg-red-600 hover:bg-red-500 text-white text-2xl font-bold rounded-xl transition duration-200 shadow-xl transform hover:scale-[1.05] active:scale-[0.98]">
+                    <span class="mr-2">🔄</span> 再玩一次
+                </button>
+            `;
+            
+            document.getElementById('play-again-button').addEventListener('click', resetGame);
+        }
+
+        function resetGame() {
+            currentPuzzleIndex = 0;
+            totalTimeElapsed = 0;
+            $winMessage.classList.add('hidden');
+            $startButton.style.display = 'block'; 
+            $startButton.textContent = '開始挑戰';
+            $currentTime.textContent = '00:00';
+            $gameContainer.style.opacity = 1; 
+            
+            initializePuzzle(imageUrls[currentPuzzleIndex]);
+        }
+
+        function showTemporaryMessage(message, bgColorClass) {
+            const tempDiv = document.createElement('div');
+            tempDiv.textContent = message;
+            tempDiv.className = `fixed top-4 left-1/2 transform -translate-x-1/2 p-4 rounded-lg text-white font-semibold shadow-xl z-50 transition-all duration-300 ${bgColorClass}`;
+            document.body.appendChild(tempDiv);
+            
+            setTimeout(() => {
+                tempDiv.classList.add('opacity-0');
+                setTimeout(() => tempDiv.remove(), 300);
+            }, 3000);
+        }
+
+        // --- 事件監聽器與初始化 ---
+
+        $startButton.addEventListener('click', () => {
+            if ($startButton.textContent.includes('開始挑戰') || $startButton.textContent.includes('開始第')) {
+                initializePuzzle(imageUrls[currentPuzzleIndex]);
+            } else {
+                if (!isSolved) {
+                    stopTimer(); 
+                    const timeTaken = Date.now() - puzzleStartTime;
+                    totalTimeElapsed -= timeTaken; 
+                    
+                    // 重新洗牌
+                    shufflePieces();
+                    startTimer(); 
+                    showTemporaryMessage('🎲 拼圖已重新洗牌！', 'bg-purple-600');
+                }
+            }
+        });
+
+        window.onload = () => {
+            $puzzleStatus.textContent = `1 / ${totalPuzzles}`;
+
+            window.addEventListener('resize', () => {
+                // 當視窗大小改變時，強制重新初始化以修正佈局和拼圖塊位置
+                if (image.complete && !isSolved) {
+                    // 如果圖片已經載入，且正在遊戲中
+                     initializePuzzle(imageUrls[currentPuzzleIndex]);
+                }
+            });
+        };
+
+        // 綁定全局拖曳事件
+        document.addEventListener('pointermove', handleDragMove);
+        document.addEventListener('pointerup', handleDragEnd);
+        
+    </script>
+</body>
+</html>
